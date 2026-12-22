@@ -1,20 +1,35 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { getBudget, setBudget as putBudget } from '../api/budgets.js';
 import {
   createExpense,
   deleteExpense,
   listExpenses,
   updateExpense,
 } from '../api/expenses.js';
+import { getSummary } from '../api/summary.js';
+import BudgetForm from '../components/BudgetForm.jsx';
 import ExpenseForm from '../components/ExpenseForm.jsx';
 import ExpenseList from '../components/ExpenseList.jsx';
 import MonthSelector from '../components/MonthSelector.jsx';
-import { getCurrentMonth } from '../utils/dates.js';
+import PriceCheckCard from '../components/PriceCheckCard.jsx';
+import SummaryCard from '../components/SummaryCard.jsx';
+import { getCurrentMonth, getTodayString } from '../utils/dates.js';
 
 export default function ExpensesPage() {
   const [month, setMonth] = useState(getCurrentMonth);
   const [expenses, setExpenses] = useState([]);
   const [status, setStatus] = useState('loading');
   const [loadError, setLoadError] = useState('');
+
+  const [budget, setBudget] = useState(null);
+  const [budgetStatus, setBudgetStatus] = useState('loading');
+  const [budgetError, setBudgetError] = useState('');
+  const [budgetFormError, setBudgetFormError] = useState('');
+  const [savingBudget, setSavingBudget] = useState(false);
+
+  const [summary, setSummary] = useState(null);
+  const [summaryStatus, setSummaryStatus] = useState('loading');
+  const [summaryError, setSummaryError] = useState('');
 
   const [editingExpense, setEditingExpense] = useState(null);
   const [formVersion, setFormVersion] = useState(0);
@@ -26,7 +41,9 @@ export default function ExpensesPage() {
   const [actionError, setActionError] = useState('');
 
   const requestIdRef = useRef(0);
-  const busy = saving || Boolean(deletingId);
+  const budgetRequestIdRef = useRef(0);
+  const summaryRequestIdRef = useRef(0);
+  const busy = saving || Boolean(deletingId) || savingBudget;
 
   const loadExpenses = useCallback(async (monthToLoad) => {
     const requestId = requestIdRef.current + 1;
@@ -53,13 +70,80 @@ export default function ExpensesPage() {
     }
   }, []);
 
+  const loadBudget = useCallback(async (monthToLoad) => {
+    const requestId = budgetRequestIdRef.current + 1;
+    budgetRequestIdRef.current = requestId;
+    setBudgetStatus('loading');
+    setBudgetError('');
+
+    try {
+      const data = await getBudget(monthToLoad);
+
+      if (requestId !== budgetRequestIdRef.current) {
+        return;
+      }
+
+      setBudget(data);
+      setBudgetStatus('success');
+    } catch (error) {
+      if (requestId !== budgetRequestIdRef.current) {
+        return;
+      }
+
+      setBudgetError(error.message);
+      setBudgetStatus('error');
+    }
+  }, []);
+
+  const loadSummary = useCallback(async (monthToLoad) => {
+    const requestId = summaryRequestIdRef.current + 1;
+    summaryRequestIdRef.current = requestId;
+    setSummaryStatus('loading');
+    setSummaryError('');
+
+    try {
+      const data = await getSummary(monthToLoad, getTodayString());
+
+      if (requestId !== summaryRequestIdRef.current) {
+        return;
+      }
+
+      setSummary(data);
+      setSummaryStatus('success');
+    } catch (error) {
+      if (requestId !== summaryRequestIdRef.current) {
+        return;
+      }
+
+      setSummaryError(error.message);
+      setSummaryStatus('error');
+    }
+  }, []);
+
   useEffect(() => {
     loadExpenses(month);
+    loadBudget(month);
+    loadSummary(month);
 
     return () => {
       requestIdRef.current += 1;
+      budgetRequestIdRef.current += 1;
+      summaryRequestIdRef.current += 1;
     };
-  }, [month, loadExpenses]);
+  }, [month, loadExpenses, loadBudget, loadSummary]);
+
+  function resetMonthData() {
+    setExpenses([]);
+    setStatus('loading');
+    setLoadError('');
+    setBudget(null);
+    setBudgetStatus('loading');
+    setBudgetError('');
+    setBudgetFormError('');
+    setSummary(null);
+    setSummaryStatus('loading');
+    setSummaryError('');
+  }
 
   function handleMonthChange(nextMonth) {
     if (nextMonth === month || busy) {
@@ -67,9 +151,7 @@ export default function ExpensesPage() {
     }
 
     setMonth(nextMonth);
-    setExpenses([]);
-    setStatus('loading');
-    setLoadError('');
+    resetMonthData();
     setEditingExpense(null);
     setFormVersion((version) => version + 1);
     setFormError('');
@@ -94,16 +176,36 @@ export default function ExpensesPage() {
 
       if (savedMonth === month) {
         loadExpenses(month);
+        loadSummary(month);
       } else {
-        setExpenses([]);
-        setStatus('loading');
-        setLoadError('');
+        resetMonthData();
         setMonth(savedMonth);
       }
     } catch (error) {
       setFormError(error.message);
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handleSaveBudget(amount) {
+    if (savingBudget) {
+      return;
+    }
+
+    setSavingBudget(true);
+    setBudgetFormError('');
+
+    try {
+      const saved = await putBudget({ month, amount });
+      setBudget(saved);
+      setBudgetStatus('success');
+      setBudgetError('');
+      await loadSummary(month);
+    } catch (error) {
+      setBudgetFormError(error.message);
+    } finally {
+      setSavingBudget(false);
     }
   }
 
@@ -145,6 +247,7 @@ export default function ExpensesPage() {
       await deleteExpense(id);
       setExpenses((current) => current.filter((expense) => expense._id !== id));
       setConfirmingId(null);
+      loadSummary(month);
 
       if (editingExpense?._id === id) {
         setEditingExpense(null);
@@ -157,11 +260,17 @@ export default function ExpensesPage() {
       if (error.status === 404) {
         setConfirmingId(null);
         loadExpenses(month);
+        loadSummary(month);
       }
     } finally {
       setDeletingId(null);
     }
   }
+
+  const isCurrentMonth =
+    summaryStatus === 'success' &&
+    summary !== null &&
+    summary.month === summary.today.slice(0, 7);
 
   return (
     <div className="page-shell">
@@ -176,18 +285,42 @@ export default function ExpensesPage() {
       <main className="page-content">
         <MonthSelector month={month} onChange={handleMonthChange} disabled={busy} />
 
+        <SummaryCard
+          month={month}
+          summary={summary}
+          status={summaryStatus}
+          error={summaryError}
+          onRetry={() => loadSummary(month)}
+        />
+
+        {isCurrentMonth && <PriceCheckCard summary={summary} />}
+
         <div className="workspace">
-          <ExpenseForm
-            key={`${month}-${editingExpense?._id ?? 'new'}-${formVersion}`}
-            month={month}
-            expense={editingExpense}
-            saving={saving}
-            disabled={Boolean(deletingId)}
-            error={formError}
-            onSave={handleSave}
-            onCancel={handleCancelEdit}
-            onClearError={() => setFormError('')}
-          />
+          <div className="side-column">
+            <BudgetForm
+              month={month}
+              budget={budget}
+              status={budgetStatus}
+              saving={savingBudget}
+              disabled={saving || Boolean(deletingId)}
+              error={budgetStatus === 'error' ? budgetError : budgetFormError}
+              onSave={handleSaveBudget}
+              onRetry={() => loadBudget(month)}
+              onClearError={() => setBudgetFormError('')}
+            />
+
+            <ExpenseForm
+              key={`${month}-${editingExpense?._id ?? 'new'}-${formVersion}`}
+              month={month}
+              expense={editingExpense}
+              saving={saving}
+              disabled={Boolean(deletingId) || savingBudget}
+              error={formError}
+              onSave={handleSave}
+              onCancel={handleCancelEdit}
+              onClearError={() => setFormError('')}
+            />
+          </div>
 
           <ExpenseList
             month={month}
