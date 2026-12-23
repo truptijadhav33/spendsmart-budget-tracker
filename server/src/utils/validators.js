@@ -1,13 +1,55 @@
 import { AppError } from './AppError.js';
+import {
+  formatDate,
+  getDaysInMonth,
+  isValidDateString,
+  isValidMonthString,
+} from './dates.js';
+
+export { isValidDateString, isValidMonthString };
 
 export const CATEGORIES = Object.freeze(['Food', 'Travel', 'Study', 'Bills', 'Other']);
+export const MAX_MONEY = 1_000_000_000;
 
 const ALLOWED_FIELDS = new Set(['title', 'amount', 'category', 'date']);
 const BUDGET_FIELDS = new Set(['month', 'amount']);
 const PRICE_CHECK_FIELDS = new Set(['month', 'today', 'price']);
-const MONTH_PATTERN = /^\d{4}-(0[1-9]|1[0-2])$/;
-const DATE_PATTERN = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 const OBJECT_ID_PATTERN = /^[0-9a-fA-F]{24}$/;
+const DAY_IN_MS = 24 * 60 * 60 * 1000;
+
+function hasAtMostTwoDecimals(value) {
+  return Number(value.toFixed(2)) === value;
+}
+
+function getMoneyValidationError(value) {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+    return 'must be a number greater than 0';
+  }
+
+  if (value > MAX_MONEY) {
+    return `must be at most ${MAX_MONEY}`;
+  }
+
+  if (!hasAtMostTwoDecimals(value)) {
+    return 'must have at most 2 decimal places';
+  }
+
+  return '';
+}
+
+export function isValidMoneyAmount(value) {
+  return getMoneyValidationError(value) === '';
+}
+
+function validateMoney(value, field) {
+  const error = getMoneyValidationError(value);
+
+  if (error) {
+    throw new AppError(400, `${field} ${error}`);
+  }
+
+  return value;
+}
 
 function isPlainObject(value) {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
@@ -16,19 +58,6 @@ function isPlainObject(value) {
 
   const prototype = Object.getPrototypeOf(value);
   return prototype === Object.prototype || prototype === null;
-}
-
-export function isValidDateString(value) {
-  if (typeof value !== 'string' || !DATE_PATTERN.test(value)) {
-    return false;
-  }
-
-  const parsed = new Date(`${value}T00:00:00.000Z`);
-  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
-}
-
-export function isValidMonthString(value) {
-  return typeof value === 'string' && MONTH_PATTERN.test(value);
 }
 
 export function validateMonthQuery(query) {
@@ -84,14 +113,12 @@ export function validateBudgetInput(body) {
     throw new AppError(400, 'month must be in YYYY-MM format');
   }
 
-  if (typeof amount !== 'number' || !Number.isFinite(amount) || amount <= 0) {
-    throw new AppError(400, 'amount must be a number greater than 0');
-  }
+  validateMoney(amount, 'amount');
 
   return { month, amount };
 }
 
-export function validatePriceCheckInput(body) {
+export function validatePriceCheckInput(body, currentDate = new Date()) {
   if (!isPlainObject(body)) {
     throw new AppError(400, 'Request body must be a JSON object');
   }
@@ -110,11 +137,18 @@ export function validatePriceCheckInput(body) {
     throw new AppError(400, 'today must be a valid date in YYYY-MM-DD format');
   }
 
-  if (typeof price !== 'number' || !Number.isFinite(price) || price <= 0) {
-    throw new AppError(400, 'price must be a number greater than 0');
-  }
+  validateMoney(price, 'price');
 
-  if (month !== today.slice(0, 7)) {
+  const currentToday = formatDate(currentDate);
+  const dayDifference = Math.abs(
+    Date.parse(`${today}T00:00:00.000Z`) - Date.parse(`${currentToday}T00:00:00.000Z`),
+  );
+
+  if (
+    month !== today.slice(0, 7) ||
+    !Number.isFinite(dayDifference) ||
+    dayDifference > DAY_IN_MS
+  ) {
     throw new AppError(400, 'Price checks are only available for the current month');
   }
 
@@ -122,12 +156,15 @@ export function validatePriceCheckInput(body) {
 }
 
 export function getMonthRange(month) {
-  const [year, monthText] = month.split('-');
-  const nextMonth = Number(monthText) + 1;
+  const daysInMonth = getDaysInMonth(month);
+
+  if (!daysInMonth) {
+    throw new AppError(400, 'month must be in YYYY-MM format');
+  }
 
   return {
     start: `${month}-01`,
-    end: `${year}-${String(nextMonth).padStart(2, '0')}-01`,
+    end: `${month}-${String(daysInMonth).padStart(2, '0')}`,
   };
 }
 
@@ -151,9 +188,7 @@ export function validateExpenseInput(body) {
     throw new AppError(400, 'title must be between 1 and 60 characters');
   }
 
-  if (typeof amount !== 'number' || !Number.isFinite(amount) || amount <= 0) {
-    throw new AppError(400, 'amount must be a number greater than 0');
-  }
+  validateMoney(amount, 'amount');
 
   if (typeof category !== 'string' || !CATEGORIES.includes(category)) {
     throw new AppError(400, `category must be one of: ${CATEGORIES.join(', ')}`);

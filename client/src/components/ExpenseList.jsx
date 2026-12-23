@@ -1,9 +1,6 @@
 import { formatExpenseDate, formatMonthLabel } from '../utils/dates.js';
+import { categoryClass } from '../utils/categories.js';
 import { formatCurrency } from '../utils/format.js';
-
-function categoryClass(category) {
-  return `category-${category.toLowerCase()}`;
-}
 
 export default function ExpenseList({
   month,

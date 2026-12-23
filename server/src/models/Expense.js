@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import { CATEGORIES, isValidDateString } from '../utils/validators.js';
+import { CATEGORIES, isValidDateString, isValidMoneyAmount, MAX_MONEY } from '../utils/validators.js';
 
 const expenseSchema = new mongoose.Schema(
   {
@@ -14,8 +14,8 @@ const expenseSchema = new mongoose.Schema(
       type: Number,
       required: true,
       validate: {
-        validator: (value) => Number.isFinite(value) && value > 0,
-        message: 'amount must be greater than 0',
+        validator: isValidMoneyAmount,
+        message: `amount must be greater than 0, up to ${MAX_MONEY}, with at most 2 decimal places`,
       },
     },
     category: {

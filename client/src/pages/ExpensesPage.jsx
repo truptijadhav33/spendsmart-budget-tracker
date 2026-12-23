@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { getBudget, setBudget as putBudget } from '../api/budgets.js';
 import {
   createExpense,
@@ -13,23 +13,19 @@ import ExpenseList from '../components/ExpenseList.jsx';
 import MonthSelector from '../components/MonthSelector.jsx';
 import PriceCheckCard from '../components/PriceCheckCard.jsx';
 import SummaryCard from '../components/SummaryCard.jsx';
+import { useMonthLoader } from '../hooks/useMonthLoader.js';
 import { getCurrentMonth, getTodayString } from '../utils/dates.js';
+
+const NO_EXPENSES = [];
+
+function fetchSummary(month) {
+  return getSummary(month, getTodayString());
+}
 
 export default function ExpensesPage() {
   const [month, setMonth] = useState(getCurrentMonth);
-  const [expenses, setExpenses] = useState([]);
-  const [status, setStatus] = useState('loading');
-  const [loadError, setLoadError] = useState('');
-
-  const [budget, setBudget] = useState(null);
-  const [budgetStatus, setBudgetStatus] = useState('loading');
-  const [budgetError, setBudgetError] = useState('');
   const [budgetFormError, setBudgetFormError] = useState('');
   const [savingBudget, setSavingBudget] = useState(false);
-
-  const [summary, setSummary] = useState(null);
-  const [summaryStatus, setSummaryStatus] = useState('loading');
-  const [summaryError, setSummaryError] = useState('');
 
   const [editingExpense, setEditingExpense] = useState(null);
   const [formVersion, setFormVersion] = useState(0);
@@ -40,85 +36,38 @@ export default function ExpensesPage() {
   const [deletingId, setDeletingId] = useState(null);
   const [actionError, setActionError] = useState('');
 
-  const requestIdRef = useRef(0);
-  const budgetRequestIdRef = useRef(0);
-  const summaryRequestIdRef = useRef(0);
+  const expensesLoader = useMonthLoader(listExpenses, NO_EXPENSES);
+  const budgetLoader = useMonthLoader(getBudget);
+  const summaryLoader = useMonthLoader(fetchSummary);
+
+  const {
+    data: expenses,
+    status,
+    error: loadError,
+    load: loadExpenses,
+    reset: resetExpenses,
+    invalidate: invalidateExpenses,
+    setData: setExpenses,
+  } = expensesLoader;
+  const {
+    data: budget,
+    status: budgetStatus,
+    error: budgetError,
+    load: loadBudget,
+    reset: resetBudget,
+    invalidate: invalidateBudget,
+    setSuccess: setBudgetSuccess,
+  } = budgetLoader;
+  const {
+    data: summary,
+    status: summaryStatus,
+    error: summaryError,
+    load: loadSummary,
+    reset: resetSummary,
+    invalidate: invalidateSummary,
+  } = summaryLoader;
+
   const busy = saving || Boolean(deletingId) || savingBudget;
-
-  const loadExpenses = useCallback(async (monthToLoad) => {
-    const requestId = requestIdRef.current + 1;
-    requestIdRef.current = requestId;
-    setStatus('loading');
-    setLoadError('');
-
-    try {
-      const data = await listExpenses(monthToLoad);
-
-      if (requestId !== requestIdRef.current) {
-        return;
-      }
-
-      setExpenses(data);
-      setStatus('success');
-    } catch (error) {
-      if (requestId !== requestIdRef.current) {
-        return;
-      }
-
-      setLoadError(error.message);
-      setStatus('error');
-    }
-  }, []);
-
-  const loadBudget = useCallback(async (monthToLoad) => {
-    const requestId = budgetRequestIdRef.current + 1;
-    budgetRequestIdRef.current = requestId;
-    setBudgetStatus('loading');
-    setBudgetError('');
-
-    try {
-      const data = await getBudget(monthToLoad);
-
-      if (requestId !== budgetRequestIdRef.current) {
-        return;
-      }
-
-      setBudget(data);
-      setBudgetStatus('success');
-    } catch (error) {
-      if (requestId !== budgetRequestIdRef.current) {
-        return;
-      }
-
-      setBudgetError(error.message);
-      setBudgetStatus('error');
-    }
-  }, []);
-
-  const loadSummary = useCallback(async (monthToLoad) => {
-    const requestId = summaryRequestIdRef.current + 1;
-    summaryRequestIdRef.current = requestId;
-    setSummaryStatus('loading');
-    setSummaryError('');
-
-    try {
-      const data = await getSummary(monthToLoad, getTodayString());
-
-      if (requestId !== summaryRequestIdRef.current) {
-        return;
-      }
-
-      setSummary(data);
-      setSummaryStatus('success');
-    } catch (error) {
-      if (requestId !== summaryRequestIdRef.current) {
-        return;
-      }
-
-      setSummaryError(error.message);
-      setSummaryStatus('error');
-    }
-  }, []);
 
   useEffect(() => {
     loadExpenses(month);
@@ -126,23 +75,31 @@ export default function ExpensesPage() {
     loadSummary(month);
 
     return () => {
-      requestIdRef.current += 1;
-      budgetRequestIdRef.current += 1;
-      summaryRequestIdRef.current += 1;
+      invalidateExpenses();
+      invalidateBudget();
+      invalidateSummary();
     };
-  }, [month, loadExpenses, loadBudget, loadSummary]);
+  }, [
+    month,
+    loadExpenses,
+    loadBudget,
+    loadSummary,
+    invalidateExpenses,
+    invalidateBudget,
+    invalidateSummary,
+  ]);
+
+  function invalidateMonthRequests() {
+    invalidateExpenses();
+    invalidateBudget();
+    invalidateSummary();
+  }
 
   function resetMonthData() {
-    setExpenses([]);
-    setStatus('loading');
-    setLoadError('');
-    setBudget(null);
-    setBudgetStatus('loading');
-    setBudgetError('');
+    resetExpenses();
+    resetBudget();
+    resetSummary();
     setBudgetFormError('');
-    setSummary(null);
-    setSummaryStatus('loading');
-    setSummaryError('');
   }
 
   function handleMonthChange(nextMonth) {
@@ -150,6 +107,7 @@ export default function ExpensesPage() {
       return;
     }
 
+    invalidateMonthRequests();
     setMonth(nextMonth);
     resetMonthData();
     setEditingExpense(null);
@@ -178,6 +136,7 @@ export default function ExpensesPage() {
         loadExpenses(month);
         loadSummary(month);
       } else {
+        invalidateMonthRequests();
         resetMonthData();
         setMonth(savedMonth);
       }
@@ -198,9 +157,7 @@ export default function ExpensesPage() {
 
     try {
       const saved = await putBudget({ month, amount });
-      setBudget(saved);
-      setBudgetStatus('success');
-      setBudgetError('');
+      setBudgetSuccess(saved);
       await loadSummary(month);
     } catch (error) {
       setBudgetFormError(error.message);
@@ -270,7 +227,7 @@ export default function ExpensesPage() {
   const isCurrentMonth =
     summaryStatus === 'success' &&
     summary !== null &&
-    summary.month === summary.today.slice(0, 7);
+    summary.month === getTodayString().slice(0, 7);
 
   return (
     <div className="page-shell">

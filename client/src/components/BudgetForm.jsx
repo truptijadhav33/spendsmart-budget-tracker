@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { formatMonthLabel } from '../utils/dates.js';
+import { getMoneyError } from '../utils/money.js';
 
 export default function BudgetForm({
   month,
@@ -38,17 +39,19 @@ export default function BudgetForm({
     }
 
     const trimmedAmount = amount.trim();
-    const numericAmount = Number(trimmedAmount);
 
     if (trimmedAmount === '') {
       setFieldError('Enter a budget amount.');
       return;
     }
 
-    if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
-      setFieldError('Enter an amount greater than 0.');
+    const moneyError = getMoneyError(amount, 'an amount');
+    if (moneyError) {
+      setFieldError(moneyError);
       return;
     }
+
+    const numericAmount = Number(trimmedAmount);
 
     setFieldError('');
     onSave(numericAmount);
@@ -93,7 +96,7 @@ export default function BudgetForm({
               inputMode="decimal"
               value={amount}
               min="0"
-              step="any"
+              step="0.01"
               required
               disabled={isBusy}
               placeholder="0.00"

@@ -11,7 +11,7 @@ export async function listExpenses(req, res) {
   const month = validateMonthQuery(req.query);
   const { start, end } = getMonthRange(month);
 
-  const expenses = await Expense.find({ date: { $gte: start, $lt: end } })
+  const expenses = await Expense.find({ date: { $gte: start, $lte: end } })
     .sort({ date: -1, _id: -1 })
     .lean();
 

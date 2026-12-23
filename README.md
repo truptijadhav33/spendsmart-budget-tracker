@@ -2,6 +2,20 @@
 
 A personal expense tracker built with MongoDB, Express, React (Vite), and Node.
 
+## Screenshots
+
+### Dashboard
+
+![SpendSmart dashboard showing the monthly summary, forms, and expense list](docs/screenshots/dashboard.png)
+
+### Budget status
+
+![Monthly summary card showing the budget status and category totals](docs/screenshots/budget-status.png)
+
+### Price check
+
+![Safe daily limit price check showing limits before and after a price](docs/screenshots/price-check.png)
+
 ## Requirements
 
 - Node.js 22.9 or newer
@@ -55,7 +69,7 @@ All errors return `{ "message": "..." }` with status `400`, `404`, or `500`.
 Expense fields:
 
 - `title`: string, 1–60 characters after trimming
-- `amount`: number greater than `0` (rupees)
+- `amount`: number greater than `0`, up to `1000000000`, with at most 2 decimal places (rupees)
 - `category`: `Food`, `Travel`, `Study`, `Bills`, or `Other`
 - `date`: a real calendar date in `YYYY-MM-DD` format
 
@@ -64,7 +78,7 @@ Request bodies may contain only those four fields. Invalid IDs return `400`; val
 Budget fields:
 
 - `month`: string in `YYYY-MM` format; only one budget per month
-- `amount`: number greater than `0` (rupees)
+- `amount`: number greater than `0`, up to `1000000000`, with at most 2 decimal places (rupees)
 
 The budget request body may contain only `month` and `amount`.
 
@@ -104,9 +118,9 @@ Price-check fields:
 
 - `month`: current month in `YYYY-MM` format
 - `today`: valid date in `YYYY-MM-DD` format; must be in `month`
-- `price`: number greater than `0` (rupees)
+- `price`: number greater than `0`, up to `1000000000`, with at most 2 decimal places (rupees)
 
-The request body may contain only those three fields. A price check is read-only and never creates or updates an expense or budget. It returns `month`, `today`, `price`, `remaining`, `daysLeft` (including today), `limitBefore` (`remaining / daysLeft`), `limitAfter` (`(remaining - price) / daysLeft`), `overBudgetBy` (`-remaining` when already over budget, otherwise `0`), and `exceedsRemainingBy` (`price - remaining` when remaining is non-negative and the price is larger, otherwise `0`). The limit fields keep the mathematical result and can be negative when over budget; the UI shows ₹0 available and the overage instead. It returns `400` when there is no budget for the month or the month is not the current month.
+The request body may contain only those three fields. A price check is read-only and never creates or updates an expense or budget. It returns `month`, `today`, `price`, `remaining`, `daysLeft` (including today), `limitBefore` (`remaining / daysLeft`), `limitAfter` (`(remaining - price) / daysLeft`), `overBudgetBy` (`-remaining` when already over budget, otherwise `0`), and `exceedsRemainingBy` (`price - remaining` when remaining is non-negative and the price is larger, otherwise `0`). The limit fields keep the mathematical result and can be negative when over budget; the UI shows ₹0 available and the overage instead. The server checks `today` against its own current date (allowing a one-day difference for client time zones) and returns `400` when there is no budget for the month or the month is not the current month.
 
 Example:
 
@@ -145,3 +159,15 @@ npm run build
 ```
 
 This creates the production bundle in `client/dist`.
+
+## Known limitations
+
+- No login; SpendSmart is a single-user local app with no authentication.
+
+## Code0 use
+
+Code0 was used as a coding agent on this project for these tasks:
+
+1. **Price-check feature review:** Reviewed the safe daily limit feature for calculation, rounding, date handling, and validation errors, and reported findings with file names before making changes.
+2. **Test gap analysis and additions:** Checked the existing tests for missing edge cases, added tests for the important gaps (including malformed month/date inputs, money bounds, stored-data validation, and month-boundary behavior), and ran the suite.
+3. **Code review:** Reviewed the codebase for validation gaps, date errors, repeated logic, and unhandled errors, and reported severity-ranked findings with file names before fixes were approved.

@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { getDefaultDateForMonth } from '../utils/dates.js';
-
-const CATEGORIES = ['Food', 'Travel', 'Study', 'Bills', 'Other'];
+import { CATEGORIES } from '../utils/categories.js';
+import { getDefaultDateForMonth, isValidDateString } from '../utils/dates.js';
+import { getMoneyError } from '../utils/money.js';
 
 function getInitialValues(expense, month) {
   if (expense) {
@@ -32,10 +32,9 @@ function validateValues(values) {
     errors.title = 'Keep the title to 60 characters or fewer.';
   }
 
-  if (values.amount.trim() === '') {
-    errors.amount = 'Enter an amount.';
-  } else if (!Number.isFinite(amount) || amount <= 0) {
-    errors.amount = 'Enter an amount greater than 0.';
+  const amountError = getMoneyError(values.amount, 'an amount');
+  if (amountError) {
+    errors.amount = amountError;
   }
 
   if (!CATEGORIES.includes(values.category)) {
@@ -44,6 +43,8 @@ function validateValues(values) {
 
   if (!values.date) {
     errors.date = 'Choose a date.';
+  } else if (!isValidDateString(values.date)) {
+    errors.date = 'Enter a valid date in YYYY-MM-DD format.';
   }
 
   return { errors, title, amount };
@@ -142,7 +143,7 @@ export default function ExpenseForm({
             inputMode="decimal"
             value={values.amount}
             min="0"
-            step="any"
+            step="0.01"
             required
             disabled={isBusy}
             placeholder="0.00"

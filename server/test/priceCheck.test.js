@@ -1,100 +1,37 @@
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
 import { after, before, beforeEach, test } from 'node:test';
 import mongoose from 'mongoose';
-import app from '../src/app.js';
 import { connectDB, disconnectDB } from '../src/config/db.js';
 import { Budget } from '../src/models/Budget.js';
 import { Expense } from '../src/models/Expense.js';
+import { getDaysInMonth, roundMoney } from '../src/services/summaryService.js';
+import { formatDate } from '../src/utils/dates.js';
+import {
+  assertErrorResponse,
+  createApiHelpers,
+  createTestDatabaseUri,
+  createTestServer,
+  sendJson,
+} from './testHelpers.js';
 
-const baseTestUri =
-  process.env.MONGODB_URI_TEST || 'mongodb://127.0.0.1:27017/spendsmart_test';
-const testUrl = new URL(baseTestUri);
-const baseDatabaseName = testUrl.pathname.replace(/^\//, '');
-const databaseName = `${baseDatabaseName.replace(/_test$/, '')}_pricecheck_test`;
-testUrl.pathname = `/${databaseName}`;
-const TEST_URI = testUrl.toString();
+const TEST_URI = createTestDatabaseUri('pricecheck');
+const { start, stop, request } = createTestServer();
 
-assert.ok(databaseName.endsWith('_test'), 'Test database name must end with _test');
-
-let server;
-let baseUrl;
-
-async function startHttpServer() {
-  server = app.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  const { port } = server.address();
-  baseUrl = `http://127.0.0.1:${port}`;
-}
-
-async function stopHttpServer() {
-  if (!server) {
-    return;
-  }
-
-  const runningServer = server;
-  server = undefined;
-  await new Promise((resolve, reject) => {
-    runningServer.close((error) => (error ? reject(error) : resolve()));
-  });
-}
-
-async function request(path, options = {}) {
-  const response = await fetch(`${baseUrl}${path}`, options);
-  const text = await response.text();
-
-  return {
-    status: response.status,
-    body: text ? JSON.parse(text) : null,
-  };
-}
-
-function sendJson(method, body) {
-  return {
-    method,
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  };
-}
-
-function validExpense(overrides = {}) {
-  return {
-    title: 'Lunch',
-    amount: 3000,
-    category: 'Food',
-    date: '2026-12-01',
-    ...overrides,
-  };
-}
-
-async function postExpense(expense) {
-  const response = await request('/api/expenses', sendJson('POST', expense));
-  assert.equal(response.status, 201);
-  return response.body;
-}
-
-async function putBudget(month, amount) {
-  const response = await request('/api/budgets', sendJson('PUT', { month, amount }));
-  assert.equal(response.status, 200);
-  return response.body;
-}
+const TODAY = formatDate(new Date());
+const MONTH = TODAY.slice(0, 7);
+const DAYS_LEFT = getDaysInMonth(MONTH) - Number(TODAY.slice(8, 10)) + 1;
+const { validExpense, postExpense, putBudget } = createApiHelpers(request, {
+  defaultExpenseDate: TODAY,
+});
 
 function checkPrice(body) {
   return request('/api/price-check', sendJson('POST', body));
 }
 
-function assertErrorResponse(response, status) {
-  assert.equal(response.status, status);
-  assert.deepEqual(Object.keys(response.body), ['message']);
-  assert.equal(typeof response.body.message, 'string');
-  assert.ok(response.body.message.length > 0);
-  assert.equal('stack' in response.body, false);
-}
-
 before(async () => {
   await connectDB(TEST_URI);
   await mongoose.connection.dropDatabase();
-  await startHttpServer();
+  await start();
 });
 
 beforeEach(async () => {
@@ -102,7 +39,7 @@ beforeEach(async () => {
 });
 
 after(async () => {
-  await stopHttpServer();
+  await stop();
 
   if (mongoose.connection.readyState === 1) {
     await mongoose.connection.dropDatabase();
@@ -111,25 +48,25 @@ after(async () => {
   await disconnectDB();
 });
 
-test('price check returns 300 to 100 and does not save the price', async () => {
-  await putBudget('2026-12', 6000);
+test('price check lowers the safe daily limit without saving the price', async () => {
+  await putBudget(MONTH, 6000);
   await postExpense(validExpense({ amount: 3000 }));
 
   const response = await checkPrice({
-    month: '2026-12',
-    today: '2026-12-22',
+    month: MONTH,
+    today: TODAY,
     price: 2000,
   });
 
   assert.equal(response.status, 200);
   assert.deepEqual(response.body, {
-    month: '2026-12',
-    today: '2026-12-22',
+    month: MONTH,
+    today: TODAY,
     price: 2000,
     remaining: 3000,
-    daysLeft: 10,
-    limitBefore: 300,
-    limitAfter: 100,
+    daysLeft: DAYS_LEFT,
+    limitBefore: roundMoney(3000 / DAYS_LEFT),
+    limitAfter: roundMoney(1000 / DAYS_LEFT),
     overBudgetBy: 0,
     exceedsRemainingBy: 0,
   });
@@ -137,47 +74,61 @@ test('price check returns 300 to 100 and does not save the price', async () => {
   assert.equal(await Budget.countDocuments({}), 1);
 });
 
-test('price check handles the last day, exceeding remaining and already over budget', async () => {
-  await putBudget('2026-12', 6000);
+test('price check handles exceeding remaining and already being over budget', async () => {
+  await putBudget(MONTH, 6000);
   await postExpense(validExpense({ amount: 3000 }));
 
-  const lastDay = await checkPrice({
-    month: '2026-12',
-    today: '2026-12-31',
-    price: 2000,
-  });
-  assert.equal(lastDay.status, 200);
-  assert.equal(lastDay.body.daysLeft, 1);
-  assert.equal(lastDay.body.limitBefore, 3000);
-  assert.equal(lastDay.body.limitAfter, 1000);
-
   const exceeds = await checkPrice({
-    month: '2026-12',
-    today: '2026-12-22',
+    month: MONTH,
+    today: TODAY,
     price: 4000,
   });
   assert.equal(exceeds.status, 200);
   assert.equal(exceeds.body.exceedsRemainingBy, 1000);
-  assert.equal(exceeds.body.limitAfter, -100);
+  assert.equal(exceeds.body.limitAfter, roundMoney(-1000 / DAYS_LEFT));
 
-  await putBudget('2026-12', 5000);
+  await putBudget(MONTH, 5000);
   await postExpense(validExpense({ amount: 4000, category: 'Travel' }));
   const overBudget = await checkPrice({
-    month: '2026-12',
-    today: '2026-12-22',
+    month: MONTH,
+    today: TODAY,
     price: 500,
   });
   assert.equal(overBudget.status, 200);
   assert.equal(overBudget.body.remaining, -2000);
   assert.equal(overBudget.body.overBudgetBy, 2000);
-  assert.equal(overBudget.body.limitBefore, -200);
-  assert.equal(overBudget.body.limitAfter, -250);
+  assert.equal(overBudget.body.limitBefore, roundMoney(-2000 / DAYS_LEFT));
+  assert.equal(overBudget.body.limitAfter, roundMoney(-2500 / DAYS_LEFT));
+});
+
+test('price check handles a fully spent budget at the remaining-zero boundary', async () => {
+  await putBudget(MONTH, 3000);
+  await postExpense(validExpense({ amount: 3000 }));
+
+  const response = await checkPrice({
+    month: MONTH,
+    today: TODAY,
+    price: 500,
+  });
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(response.body, {
+    month: MONTH,
+    today: TODAY,
+    price: 500,
+    remaining: 0,
+    daysLeft: DAYS_LEFT,
+    limitBefore: 0,
+    limitAfter: roundMoney(-500 / DAYS_LEFT),
+    overBudgetBy: 0,
+    exceedsRemainingBy: 500,
+  });
 });
 
 test('price check reports no budget without saving anything', async () => {
   const response = await checkPrice({
-    month: '2026-12',
-    today: '2026-12-22',
+    month: MONTH,
+    today: TODAY,
     price: 2000,
   });
 
@@ -187,8 +138,36 @@ test('price check reports no budget without saving anything', async () => {
   assert.equal(await Budget.countDocuments({}), 0);
 });
 
+test('price check rejects invalid stored budget and expense data', async () => {
+  await Budget.collection.insertOne({
+    month: MONTH,
+    amount: 0,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  });
+  assertErrorResponse(
+    await checkPrice({ month: MONTH, today: TODAY, price: 100 }),
+    500,
+  );
+
+  await Budget.deleteMany({});
+  await putBudget(MONTH, 6000);
+  await Expense.collection.insertOne({
+    title: 'Legacy expense',
+    amount: 100,
+    category: 'Rent',
+    date: TODAY,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  });
+  assertErrorResponse(
+    await checkPrice({ month: MONTH, today: TODAY, price: 100 }),
+    500,
+  );
+});
+
 test('price check rejects invalid prices, fields and non-current months', async () => {
-  await putBudget('2026-12', 6000);
+  await putBudget(MONTH, 6000);
 
   const invalidBodies = [
     {},
@@ -197,6 +176,8 @@ test('price check rejects invalid prices, fields and non-current months', async 
     { today: '2026-12-22', price: 2000 },
     { month: '2026-12', today: '2026-12-22', price: 0 },
     { month: '2026-12', today: '2026-12-22', price: -5 },
+    { month: '2026-12', today: '2026-12-22', price: 0.004 },
+    { month: '2026-12', today: '2026-12-22', price: 1_000_000_000.01 },
     { month: '2026-12', today: '2026-12-22', price: '2000' },
     { month: '2026-12', today: '2026-12-22', price: null },
     { month: '2026-12', today: '2026-12-22', price: 2000, note: 'extra' },
@@ -204,6 +185,7 @@ test('price check rejects invalid prices, fields and non-current months', async 
     { month: '2026-12', today: '2026-12-32', price: 2000 },
     { month: '2026-11', today: '2026-12-22', price: 2000 },
     { month: '2027-01', today: '2026-12-22', price: 2000 },
+    { month: '2020-01', today: '2020-01-15', price: 2000 },
   ];
 
   for (const body of invalidBodies) {

@@ -12,6 +12,9 @@ test('getDaysInMonth handles month lengths and leap years', () => {
   assert.equal(getDaysInMonth('2024-02'), 29);
   assert.equal(getDaysInMonth('2026-06'), 30);
   assert.equal(getDaysInMonth('2026-12'), 31);
+  assert.equal(getDaysInMonth('2026-12-extra'), undefined);
+  assert.equal(getDaysInMonth('2026-13'), undefined);
+  assert.equal(getDaysInMonth(null), undefined);
 });
 
 test('calculateCategoryTotals includes every category and rounds money', () => {
@@ -94,6 +97,41 @@ test('projected equal to budget stays On track and above budget is At risk', () 
     expenses: [{ category: 'Food', amount: 1000 }],
   });
   assert.equal(atRisk.status, 'At risk');
+});
+
+test('current-month summary handles the first and last day', () => {
+  const firstDay = buildMonthlySummary({
+    month: '2026-06',
+    today: '2026-06-01',
+    budget: 6000,
+    expenses: [{ category: 'Food', amount: 1000 }],
+  });
+  assert.equal(firstDay.averageDaily, 1000);
+  assert.equal(firstDay.projected, 30000);
+  assert.equal(firstDay.status, 'At risk');
+
+  const lastDay = buildMonthlySummary({
+    month: '2026-06',
+    today: '2026-06-30',
+    budget: 6000,
+    expenses: [{ category: 'Food', amount: 1000 }],
+  });
+  assert.equal(lastDay.averageDaily, 33.33);
+  assert.equal(lastDay.projected, 1000);
+  assert.equal(lastDay.status, 'On track');
+});
+
+test('spending exactly the budget is not Over budget', () => {
+  const summary = buildMonthlySummary({
+    month: '2026-06',
+    today: '2026-06-30',
+    budget: 3000,
+    expenses: [{ category: 'Food', amount: 3000 }],
+  });
+
+  assert.equal(summary.remaining, 0);
+  assert.equal(summary.projected, 3000);
+  assert.equal(summary.status, 'On track');
 });
 
 test('past months have no forecast but keep average and status', () => {
@@ -179,4 +217,36 @@ test('empty month with a budget reports zero spending and On track', () => {
   assert.equal(summary.averageDaily, 0);
   assert.equal(summary.projected, 0);
   assert.equal(summary.status, 'On track');
+});
+
+test('summary rejects invalid stored budget and expense data', () => {
+  for (const budget of [0, -1, 1_000_000_000.01, 10.005, '6000', Infinity]) {
+    assert.throws(() =>
+      buildMonthlySummary({
+        month: '2026-06',
+        today: '2026-06-10',
+        budget,
+        expenses: [],
+      }),
+    );
+  }
+
+  const invalidExpenses = [
+    [{ category: 'Rent', amount: 10 }],
+    [{ category: 'Food', amount: -10 }],
+    [{ category: 'Food', amount: 0.004 }],
+    [{ category: 'Food', amount: '10' }],
+    'not-an-array',
+  ];
+
+  for (const expenses of invalidExpenses) {
+    assert.throws(() =>
+      buildMonthlySummary({
+        month: '2026-06',
+        today: '2026-06-10',
+        budget: 100,
+        expenses,
+      }),
+    );
+  }
 });

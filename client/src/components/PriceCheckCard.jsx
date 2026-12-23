@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { checkPrice } from '../api/priceCheck.js';
+import { getTodayString } from '../utils/dates.js';
 import { formatCurrency } from '../utils/format.js';
+import { getMoneyError } from '../utils/money.js';
 
 function getPriceError(value) {
   const trimmed = value.trim();
@@ -9,20 +11,16 @@ function getPriceError(value) {
     return 'Enter an item price.';
   }
 
-  const price = Number(trimmed);
-
-  if (!Number.isFinite(price) || price <= 0) {
-    return 'Enter a price greater than 0.';
-  }
-
-  return '';
+  return getMoneyError(value, 'a price');
 }
 
 function LimitBox({ label, value }) {
+  const displayValue = Number.isFinite(value) ? Math.max(0, value) : value;
+
   return (
     <div className="price-limit-box">
       <span className="metric-label">{label}</span>
-      <strong className="metric-value">{formatCurrency(Math.max(0, value))}</strong>
+      <strong className="metric-value">{formatCurrency(displayValue)}</strong>
       <span className="price-per-day">per day</span>
     </div>
   );
@@ -96,7 +94,15 @@ export default function PriceCheckCard({ summary }) {
     setResult(null);
     setError('');
     setFieldError('');
+    setChecking(false);
   }, [summary.month, summary.today, summary.remaining, summary.budget]);
+
+  useEffect(
+    () => () => {
+      requestIdRef.current += 1;
+    },
+    [],
+  );
 
   function handleChange(event) {
     setPrice(event.target.value);
@@ -127,6 +133,15 @@ export default function PriceCheckCard({ summary }) {
       return;
     }
 
+    const today = getTodayString();
+    const currentMonth = today.slice(0, 7);
+
+    if (summary.month !== currentMonth) {
+      setError('The month has changed. Switch to the current month to check a price.');
+      setResult(null);
+      return;
+    }
+
     const numericPrice = Number(price.trim());
     const requestId = requestIdRef.current + 1;
     requestIdRef.current = requestId;
@@ -136,8 +151,8 @@ export default function PriceCheckCard({ summary }) {
 
     try {
       const data = await checkPrice({
-        month: summary.month,
-        today: summary.today,
+        month: currentMonth,
+        today,
         price: numericPrice,
       });
 
@@ -150,7 +165,9 @@ export default function PriceCheckCard({ summary }) {
         setResult(null);
       }
     } finally {
-      setChecking(false);
+      if (requestId === requestIdRef.current) {
+        setChecking(false);
+      }
     }
   }
 

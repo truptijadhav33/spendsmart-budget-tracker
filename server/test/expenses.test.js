@@ -1,85 +1,24 @@
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
 import { after, before, beforeEach, test } from 'node:test';
 import mongoose from 'mongoose';
-import app from '../src/app.js';
 import { connectDB, disconnectDB } from '../src/config/db.js';
 import { Expense } from '../src/models/Expense.js';
+import {
+  assertErrorResponse,
+  createApiHelpers,
+  createTestDatabaseUri,
+  createTestServer,
+  sendJson,
+} from './testHelpers.js';
 
-const TEST_URI =
-  process.env.MONGODB_URI_TEST || 'mongodb://127.0.0.1:27017/spendsmart_test';
-const databaseName = new URL(TEST_URI).pathname.replace(/^\//, '');
-
-assert.ok(databaseName.endsWith('_test'), 'Test database name must end with _test');
-
-let server;
-let baseUrl;
-
-async function startHttpServer() {
-  server = app.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  const { port } = server.address();
-  baseUrl = `http://127.0.0.1:${port}`;
-}
-
-async function stopHttpServer() {
-  if (!server) {
-    return;
-  }
-
-  const runningServer = server;
-  server = undefined;
-  await new Promise((resolve, reject) => {
-    runningServer.close((error) => (error ? reject(error) : resolve()));
-  });
-}
-
-async function request(path, options = {}) {
-  const response = await fetch(`${baseUrl}${path}`, options);
-  const text = await response.text();
-
-  return {
-    status: response.status,
-    body: text ? JSON.parse(text) : null,
-  };
-}
-
-function sendJson(method, body) {
-  return {
-    method,
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  };
-}
-
-function validExpense(overrides = {}) {
-  return {
-    title: 'Lunch',
-    amount: 180,
-    category: 'Food',
-    date: '2026-12-22',
-    ...overrides,
-  };
-}
-
-async function postExpense(expense) {
-  const response = await request('/api/expenses', sendJson('POST', expense));
-  assert.equal(response.status, 201);
-  return response.body;
-}
-
-function assertErrorResponse(response, status) {
-  assert.equal(response.status, status);
-  assert.deepEqual(Object.keys(response.body), ['message']);
-  assert.equal(typeof response.body.message, 'string');
-  assert.ok(response.body.message.length > 0);
-  assert.equal('stack' in response.body, false);
-}
+const TEST_URI = createTestDatabaseUri();
+const { start, stop, request } = createTestServer();
+const { validExpense, postExpense } = createApiHelpers(request);
 
 before(async () => {
   await connectDB(TEST_URI);
   await mongoose.connection.dropDatabase();
-  await startHttpServer();
+  await start();
 });
 
 beforeEach(async () => {
@@ -87,7 +26,7 @@ beforeEach(async () => {
 });
 
 after(async () => {
-  await stopHttpServer();
+  await stop();
 
   if (mongoose.connection.readyState === 1) {
     await mongoose.connection.dropDatabase();
@@ -123,11 +62,33 @@ test('POST creates an expense and trims its title', async () => {
   assert.equal(stored.date, '2026-12-22');
 });
 
+test('POST accepts the 1- and 60-character title limits', async () => {
+  const shortest = await postExpense(validExpense({ title: 'A' }));
+  assert.equal(shortest.title, 'A');
+
+  const longestTitle = 'a'.repeat(60);
+  const longest = await postExpense(validExpense({ title: longestTitle }));
+  assert.equal(longest.title, longestTitle);
+});
+
+test('POST accepts a leap-day date and rejects a non-leap February 29', async () => {
+  const leapDay = await postExpense(validExpense({ date: '2024-02-29' }));
+  assert.equal(leapDay.date, '2024-02-29');
+
+  const invalid = await request(
+    '/api/expenses',
+    sendJson('POST', validExpense({ date: '2025-02-29' })),
+  );
+  assertErrorResponse(invalid, 400);
+  assert.equal(await Expense.countDocuments(), 1);
+});
+
 test('GET returns only the requested month, newest first', async () => {
   await postExpense(validExpense({ title: 'November dinner', date: '2026-11-30' }));
   await postExpense(validExpense({ title: 'December coffee', date: '2026-12-01' }));
   await postExpense(validExpense({ title: 'December lunch', date: '2026-12-22' }));
   await postExpense(validExpense({ title: 'December travel', date: '2026-12-05' }));
+  await postExpense(validExpense({ title: 'December last day', date: '2026-12-31' }));
   await postExpense(validExpense({ title: 'January lunch', date: '2027-01-01' }));
 
   const response = await request('/api/expenses?month=2026-12');
@@ -135,7 +96,7 @@ test('GET returns only the requested month, newest first', async () => {
   assert.equal(response.status, 200);
   assert.deepEqual(
     response.body.map((expense) => expense.title),
-    ['December lunch', 'December travel', 'December coffee'],
+    ['December last day', 'December lunch', 'December travel', 'December coffee'],
   );
 });
 
@@ -166,6 +127,9 @@ test('POST rejects invalid expense input', async () => {
     validExpense({ title: 42 }),
     validExpense({ amount: 0 }),
     validExpense({ amount: -10 }),
+    validExpense({ amount: 0.004 }),
+    validExpense({ amount: 1.005 }),
+    validExpense({ amount: 1_000_000_000.01 }),
     validExpense({ amount: '180' }),
     validExpense({ amount: null }),
     validExpense({ category: 'Rent' }),
@@ -207,6 +171,23 @@ test('malformed and oversized JSON bodies return a 400 error shape', async () =>
     sendJson('POST', validExpense({ overflow: 'a'.repeat(110 * 1024) })),
   );
   assertErrorResponse(oversized, 400);
+
+  const unsupportedCharset = await request('/api/expenses', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json; charset=iso-8859-1' },
+    body: JSON.stringify(validExpense()),
+  });
+  assertErrorResponse(unsupportedCharset, 400);
+
+  const unsupportedEncoding = await request('/api/expenses', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Content-Encoding': 'gzip',
+    },
+    body: JSON.stringify(validExpense()),
+  });
+  assertErrorResponse(unsupportedEncoding, 400);
 });
 
 test('PUT replaces all expense fields', async () => {
@@ -298,12 +279,12 @@ test('expenses remain after the API and database connection restart', async () =
     validExpense({ title: 'Survives a restart', date: '2026-12-22' }),
   );
 
-  await stopHttpServer();
+  await stop();
   await mongoose.disconnect();
   assert.equal(mongoose.connection.readyState, 0);
 
   await connectDB(TEST_URI);
-  await startHttpServer();
+  await start();
 
   const response = await request('/api/expenses?month=2026-12');
   assert.equal(response.status, 200);

@@ -16,15 +16,24 @@ export async function getBudget(req, res) {
 export async function setBudget(req, res) {
   const { month, amount } = validateBudgetInput(req.body);
 
-  const budget = await Budget.findOneAndUpdate(
-    { month },
-    { $set: { month, amount } },
-    {
-      upsert: true,
-      returnDocument: 'after',
-      runValidators: true,
-    },
-  ).lean();
+  const options = {
+    upsert: true,
+    returnDocument: 'after',
+    runValidators: true,
+  };
+  const update = { $set: { month, amount } };
+
+  let budget;
+
+  try {
+    budget = await Budget.findOneAndUpdate({ month }, update, options).lean();
+  } catch (error) {
+    if (error?.code !== 11000) {
+      throw error;
+    }
+
+    budget = await Budget.findOneAndUpdate({ month }, update, options).lean();
+  }
 
   res.json(budget);
 }

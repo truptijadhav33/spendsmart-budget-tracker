@@ -1,101 +1,27 @@
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
 import { after, before, beforeEach, test } from 'node:test';
 import mongoose from 'mongoose';
-import app from '../src/app.js';
 import { connectDB, disconnectDB } from '../src/config/db.js';
 import { Budget } from '../src/models/Budget.js';
 import { Expense } from '../src/models/Expense.js';
+import {
+  assertErrorResponse,
+  createApiHelpers,
+  createTestDatabaseUri,
+  createTestServer,
+  sendJson,
+} from './testHelpers.js';
 
-const baseTestUri =
-  process.env.MONGODB_URI_TEST || 'mongodb://127.0.0.1:27017/spendsmart_test';
-const testUrl = new URL(baseTestUri);
-const baseDatabaseName = testUrl.pathname.replace(/^\//, '');
-const databaseName = `${baseDatabaseName.replace(/_test$/, '')}_budgets_test`;
-testUrl.pathname = `/${databaseName}`;
-const TEST_URI = testUrl.toString();
-
-assert.ok(databaseName.endsWith('_test'), 'Test database name must end with _test');
-
-let server;
-let baseUrl;
-
-async function startHttpServer() {
-  server = app.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  const { port } = server.address();
-  baseUrl = `http://127.0.0.1:${port}`;
-}
-
-async function stopHttpServer() {
-  if (!server) {
-    return;
-  }
-
-  const runningServer = server;
-  server = undefined;
-  await new Promise((resolve, reject) => {
-    runningServer.close((error) => (error ? reject(error) : resolve()));
-  });
-}
-
-async function request(path, options = {}) {
-  const response = await fetch(`${baseUrl}${path}`, options);
-  const text = await response.text();
-
-  return {
-    status: response.status,
-    body: text ? JSON.parse(text) : null,
-  };
-}
-
-function sendJson(method, body) {
-  return {
-    method,
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  };
-}
-
-function validExpense(overrides = {}) {
-  return {
-    title: 'Lunch',
-    amount: 180,
-    category: 'Food',
-    date: '2026-06-10',
-    ...overrides,
-  };
-}
-
-async function postExpense(expense) {
-  const response = await request('/api/expenses', sendJson('POST', expense));
-  assert.equal(response.status, 201);
-  return response.body;
-}
-
-async function putBudget(month, amount) {
-  const response = await request('/api/budgets', sendJson('PUT', { month, amount }));
-  assert.equal(response.status, 200);
-  return response.body;
-}
-
-async function getSummary(month, today) {
-  const params = new URLSearchParams({ month, today });
-  return request(`/api/summary?${params}`);
-}
-
-function assertErrorResponse(response, status) {
-  assert.equal(response.status, status);
-  assert.deepEqual(Object.keys(response.body), ['message']);
-  assert.equal(typeof response.body.message, 'string');
-  assert.ok(response.body.message.length > 0);
-  assert.equal('stack' in response.body, false);
-}
+const TEST_URI = createTestDatabaseUri('budgets');
+const { start, stop, request } = createTestServer();
+const { validExpense, postExpense, putBudget, getSummary } = createApiHelpers(request, {
+  defaultExpenseDate: '2026-06-10',
+});
 
 before(async () => {
   await connectDB(TEST_URI);
   await mongoose.connection.dropDatabase();
-  await startHttpServer();
+  await start();
 });
 
 beforeEach(async () => {
@@ -103,7 +29,7 @@ beforeEach(async () => {
 });
 
 after(async () => {
-  await stopHttpServer();
+  await stop();
 
   if (mongoose.connection.readyState === 1) {
     await mongoose.connection.dropDatabase();
@@ -154,6 +80,8 @@ test('budgets reject invalid input and query parameters', async () => {
     { month: 202606, amount: 6000 },
     { month: '2026-06', amount: 0 },
     { month: '2026-06', amount: -10 },
+    { month: '2026-06', amount: 0.004 },
+    { month: '2026-06', amount: 1_000_000_000.01 },
     { month: '2026-06', amount: '6000' },
     { month: '2026-06', amount: null },
     { month: '2026-06', amount: 6000, note: 'extra' },
@@ -241,6 +169,20 @@ test('summary prefers Over budget and uses projected for At risk', async () => {
   assert.equal(atRisk.body.status, 'At risk');
 });
 
+test('summary includes expenses on the last day of the month', async () => {
+  await putBudget('2026-12', 3100);
+  await postExpense(validExpense({ amount: 100, date: '2026-12-31' }));
+  await postExpense(validExpense({ amount: 50, date: '2027-01-01' }));
+
+  const response = await getSummary('2026-12', '2026-12-31');
+
+  assert.equal(response.status, 200);
+  assert.equal(response.body.totalSpent, 100);
+  assert.equal(response.body.averageDaily, 3.23);
+  assert.equal(response.body.projected, 100);
+  assert.equal(response.body.remaining, 3000);
+});
+
 test('summary handles past and future months', async () => {
   await putBudget('2026-05', 6000);
   await postExpense(validExpense({ amount: 3000, date: '2026-05-15' }));
@@ -283,6 +225,28 @@ test('summary without a budget returns totals only', async () => {
     projected: null,
     status: null,
   });
+});
+
+test('summary rejects invalid stored data with a 500 error', async () => {
+  await Budget.collection.insertOne({
+    month: '2026-06',
+    amount: 0,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  });
+  assertErrorResponse(await getSummary('2026-06', '2026-06-10'), 500);
+
+  await Budget.deleteMany({});
+  await putBudget('2026-06', 6000);
+  await Expense.collection.insertOne({
+    title: 'Legacy expense',
+    amount: 100,
+    category: 'Rent',
+    date: '2026-06-10',
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  });
+  assertErrorResponse(await getSummary('2026-06', '2026-06-10'), 500);
 });
 
 test('summary rejects missing, invalid, repeated or extra query parameters', async () => {

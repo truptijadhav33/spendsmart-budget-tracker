@@ -1,24 +1,17 @@
-import { CATEGORIES } from '../utils/validators.js';
+import { AppError } from '../utils/AppError.js';
+import {
+  CATEGORIES,
+  isValidDateString,
+  isValidMoneyAmount,
+  isValidMonthString,
+} from '../utils/validators.js';
+import { getDaysInMonth } from '../utils/dates.js';
 
-const DAYS_BY_MONTH = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-
-function isLeapYear(year) {
-  return year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
-}
+export { getDaysInMonth };
 
 export function roundMoney(value) {
   const rounded = Math.round((value + Math.sign(value) * Number.EPSILON) * 100) / 100;
   return Object.is(rounded, -0) ? 0 : rounded;
-}
-
-export function getDaysInMonth(month) {
-  const [year, monthNumber] = month.split('-').map(Number);
-
-  if (monthNumber === 2 && isLeapYear(year)) {
-    return 29;
-  }
-
-  return DAYS_BY_MONTH[monthNumber - 1];
 }
 
 export function calculateCategoryTotals(expenses) {
@@ -51,12 +44,43 @@ export function findHighestCategory(categoryTotals) {
   return highestCategory;
 }
 
+function validateExpenses(expenses) {
+  if (!Array.isArray(expenses)) {
+    throw new AppError(400, 'expenses must be an array');
+  }
+
+  for (const expense of expenses) {
+    if (
+      expense === null ||
+      typeof expense !== 'object' ||
+      !CATEGORIES.includes(expense.category) ||
+      !isValidMoneyAmount(expense.amount)
+    ) {
+      throw new AppError(400, 'expenses must have valid categories and amounts');
+    }
+  }
+}
+
 export function buildMonthlySummary({ month, today, budget = null, expenses = [] }) {
+  if (!isValidMonthString(month)) {
+    throw new AppError(400, 'month must be in YYYY-MM format');
+  }
+
+  if (!isValidDateString(today)) {
+    throw new AppError(400, 'today must be a valid date in YYYY-MM-DD format');
+  }
+
+  if (budget !== null && !isValidMoneyAmount(budget)) {
+    throw new AppError(400, 'budget must be a valid money amount');
+  }
+
+  validateExpenses(expenses);
+
   const categoryTotals = calculateCategoryTotals(expenses);
   const totalSpent = roundMoney(
     CATEGORIES.reduce((sum, category) => sum + categoryTotals[category], 0),
   );
-  const hasBudget = typeof budget === 'number' && Number.isFinite(budget);
+  const hasBudget = budget !== null;
   const currentMonth = today.slice(0, 7);
 
   const summary = {

@@ -1,11 +1,6 @@
 import { formatMonthLabel } from '../utils/dates.js';
+import { CATEGORIES, categoryClass } from '../utils/categories.js';
 import { formatCurrency } from '../utils/format.js';
-
-const CATEGORIES = ['Food', 'Travel', 'Study', 'Bills', 'Other'];
-
-function categoryClass(category) {
-  return `category-${category.toLowerCase()}`;
-}
 
 function statusClass(status) {
   if (status === 'Over budget') {
