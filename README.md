@@ -1,6 +1,23 @@
 # SpendSmart
 
-A personal expense tracker built with MongoDB, Express, React (Vite), and Node.
+A personal expense tracker built with MongoDB, Express, React (Vite), and Node. It helps a student or salaried person track monthly spending, manage a monthly budget, and check whether a planned purchase fits their safe daily limit.
+
+## Features
+
+- Add, edit, and delete expenses with title, amount, category, and date.
+- Browse expenses by month, newest first.
+- Set or update one monthly budget per month.
+- View a monthly summary with total spent, remaining budget, average daily spend, projected spend, status (`On track`, `At risk`, or `Over budget`), category totals, and highest-spending category.
+- Check an item price against the current month's safe daily limit without saving it as an expense.
+- Server-side validation with clear error messages, plus loading, empty, and error states in the UI.
+
+## Technologies
+
+- **Frontend:** React 19, Vite, plain CSS
+- **Backend:** Node.js 22.9+, Express 5
+- **Database:** MongoDB with Mongoose
+- **Testing:** Node.js built-in test runner and `fetch`
+- **Tooling:** npm workspaces
 
 ## Screenshots
 
@@ -15,6 +32,21 @@ A personal expense tracker built with MongoDB, Express, React (Vite), and Node.
 ### Price check
 
 ![Safe daily limit price check showing limits before and after a price](docs/screenshots/price-check.png)
+
+## Architecture
+
+SpendSmart is a two-workspace npm project:
+
+- `client/` — React + Vite single-page UI with `src/pages`, `src/components`, `src/api`, `src/hooks`, `src/utils`, and `src/styles.css`.
+- `server/` — Express API organized into `src/routes` → `src/controllers` → `src/services` → `src/models`, plus `src/middleware`, `src/utils`, and `src/config`.
+- `docs/screenshots/` — images embedded in this README.
+
+Request flow:
+
+1. The React client calls the API through `client/src/api/client.js` using JSON requests with a 15-second timeout.
+2. Express routes validate requests through controllers and call service functions for month data, summaries, and safe daily limits.
+3. Services read and write MongoDB through the Mongoose `Expense` and `Budget` models.
+4. Errors are handled centrally in `server/src/middleware/errorHandler.js` and returned as `{ "message": "..." }` with status `400`, `404`, or `500`.
 
 ## Requirements
 
@@ -166,8 +198,19 @@ This creates the production bundle in `client/dist`.
 
 ## Code0 use
 
-Code0 was used as a coding agent on this project for these tasks:
+Code0 was used as a coding agent during development for these tasks:
 
-1. **Price-check feature review:** Reviewed the safe daily limit feature for calculation, rounding, date handling, and validation errors, and reported findings with file names before making changes.
-2. **Test gap analysis and additions:** Checked the existing tests for missing edge cases, added tests for the important gaps (including malformed month/date inputs, money bounds, stored-data validation, and month-boundary behavior), and ran the suite.
-3. **Code review:** Reviewed the codebase for validation gaps, date errors, repeated logic, and unhandled errors, and reported severity-ranked findings with file names before fixes were approved.
+1. **Price-check feature review**
+   - **How Code0 helped:** Reviewed the safe daily limit feature for calculation, rounding, date handling, and validation errors, and reported findings with file names before making changes.
+   - **Independently verified:** Checked the findings against the service code and ran the full server test suite and client build after fixes.
+   - **Final outcome:** Price-check date and validation edge cases were corrected and covered by passing tests.
+
+2. **Test gap analysis and additions**
+   - **How Code0 helped:** Checked the existing tests for missing edge cases and added tests for malformed month/date inputs, money limits, stored-data validation, and month-boundary behavior.
+   - **Independently verified:** Ran `npm test` and confirmed all 52 tests passed, including the new API and service tests.
+   - **Final outcome:** Expanded automated coverage with a clean passing suite.
+
+3. **Codebase review for validation, dates, errors, and repeated logic**
+   - **How Code0 helped:** Reviewed the server and client code for validation gaps, date errors, repeated helpers, and unhandled errors, and reported severity-ranked findings with file names before changes were approved.
+   - **Independently verified:** Checked findings against the implementation, then re-ran `npm test` and `npm run build`.
+   - **Final outcome:** Improved validation, date handling, error responses, request-race handling, and shared client/test helpers; tests and production build pass.
